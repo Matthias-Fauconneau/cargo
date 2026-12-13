@@ -200,6 +200,7 @@ fn compile<'gctx>(
     exec: &Arc<dyn Executor>,
     force_rebuild: bool,
 ) -> CargoResult<()> {
+    jobs.set_exec(exec.clone());
     if !build_runner.compiled.insert(unit.clone()) {
         return Ok(());
     }
