@@ -685,6 +685,61 @@ fn link_arg_file_change_relinks_bin_without_recompiling_lib() {
 }
 
 #[cargo_test]
+fn link_lib_file_with_kind_prefix_change_relinks_bin_without_recompiling_lib() {
+    let p = project()
+        .file(
+            "Cargo.toml",
+            r#"
+                [package]
+                name = "foo"
+                version = "0.0.1"
+                edition = "2015"
+                authors = []
+                build = "build.rs"
+            "#,
+        )
+        .file(
+            "build.rs",
+            r#"
+                fn main() {
+                    println!("cargo::rerun-if-changed=input.txt");
+                    let _ = std::fs::read_to_string("input.txt").unwrap();
+                    let out = std::env::var("OUT_DIR").unwrap();
+                    let lib_path = format!("{out}/libfoo_native.a");
+                    // Minimal valid empty static archive so the linker accepts it.
+                    std::fs::write(&lib_path, b"!<arch>\n").unwrap();
+                    // Use explicit `native=` and `static=` prefixes (as build scripts commonly do)
+                    // so fingerprint folding must strip directive kind prefixes to find the file.
+                    println!("cargo::rustc-link-search=native={out}");
+                    println!("cargo::rustc-link-lib=static=foo_native");
+                }
+            "#,
+        )
+        .file("input.txt", "v1")
+        .file("src/lib.rs", "pub fn helper() -> u32 { 1 }")
+        .file("src/main.rs", "fn main() { let _ = foo::helper(); }")
+        .build();
+
+    p.cargo("build").run();
+
+    // Regenerating `libfoo_native.a` with identical `native=`/`static=` directives
+    // must relink the bin without recompiling the lib.
+    p.change_file("input.txt", "v2");
+    let output = p.cargo("build -v").exec_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("--crate-type bin"),
+        "expected binary to relink when static library file changed, stderr:
+{stderr}"
+    );
+    assert!(
+        !stderr.contains("--crate-type lib"),
+        "expected library not to recompile when only static library file changed, stderr:
+{stderr}"
+    );
+}
+
+#[cargo_test]
 fn build_script_cfg_change_rebuilds_lib() {
     let p = project()
         .file(
